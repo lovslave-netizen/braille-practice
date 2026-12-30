@@ -85,7 +85,65 @@
     return out;
   };
 
-  /** 단원의 쓰기·읽기 문제를 mode("mix"|"write"|"read")에 따라 배열로 만든다. */
+  /** 단원의 배우기 참고표(notes.samples)에만 들어 있는 규정 예문을 문제 형태로 꺼낸다. */
+  MB.unitNoteExamples = (unit) => {
+    const existing = new Set(unit.problems.map((p) => p.braille));
+    const out = [];
+    let idx = 0;
+    for (const n of unit.notes || []) {
+      for (const [tex, braille, name, text] of n.samples || []) {
+        if (!braille || existing.has(braille)) continue;
+        existing.add(braille);
+        idx++;
+        out.push({
+          id: `${unit.id}-n${String(idx).padStart(2, "0")}`,
+          source: "규정 예문",
+          tex,
+          braille,
+          hint: text || name || "",
+          article: n.article || 0,
+          ko: unit.subject === "국어",
+        });
+      }
+    }
+    return out;
+  };
+
+  /** 단원의 100% 규정 원문(규정 예문 + 참고표 예문 최우선, 부족 시 규정 기호)을 4줄 문단·수식 세트로 묶는다. */
+  MB.buildParagraphDeck = (unit, size = 4) => {
+    const regEx = [
+      ...unit.problems.filter((p) => !p.old && p.source === "규정 예문"),
+      ...MB.unitNoteExamples(unit),
+    ];
+    const regSign = unit.problems.filter((p) => !p.old && p.source === "규정 기호");
+    const src = regEx.length >= 4 ? [...regEx, ...regSign] : [...regEx, ...regSign, ...unit.problems.filter((p) => !p.old && p.source === "AI 출제")];
+    const groupable = [], standalone = [];
+    for (const p of src) {
+      if (p.tex.startsWith("fig:") || p.braille.includes("\n") || (p.alt && p.alt.length)) standalone.push(p);
+      else groupable.push(p);
+    }
+    const out = [];
+    for (let i = 0; i < groupable.length; i += size) {
+      const chunk = groupable.slice(i, i + size);
+      if (chunk.length === 1) { out.push({ ...chunk[0], kind: "write", problem: chunk[0] }); continue; }
+      const p = {
+        id: `${unit.id}:para:${i / size + 1}`,
+        source: "규정 문단",
+        tex: chunk.map((x) => x.tex).join("\n"),
+        braille: chunk.map((x) => x.braille).join("\n"),
+        hint: [...new Set(chunk.map((x) => x.hint))].slice(0, 3).join(" / "),
+        article: chunk[0].article,
+        ko: chunk.some((x) => x.ko),
+        writeHint: `총 ${chunk.length}줄(규정 예문)을 차례대로 점역하세요 (줄바꿈: Shift+Enter)`,
+        paragraph: true,
+        lines: chunk,
+      };
+      out.push({ ...p, kind: "write", problem: p });
+    }
+    for (const p of standalone) out.push({ ...p, kind: "write", problem: p });
+    return out;
+  };
+
   MB.buildDeck = (problems, mode = "mix") => {
     const writes = problems.map((p) => ({ ...p, kind: "write", problem: p }));
     const reads = problems.map((p) => ({ ...p, id: p.id + ":r", kind: "read", problem: p }));
@@ -476,6 +534,257 @@
       (a, b) => hash(problem.id + "|pos|" + a.problem.tex + "|" + (a.problem.label || "")) -
                 hash(problem.id + "|pos|" + b.problem.tex + "|" + (b.problem.label || ""))
     );
+  };
+
+  // ---- 4. 기출 스타일 점자 교정(바른 점자 고르기) 4지선다 & 모의고사 편성 ----
+  const normCells = (cells) => MB.lines(cells).map((r) => r.join(",")).join("\n");
+  const MARK_MASKS = new Set([60, 48, 32, 56, 24, 40, 16, 8]); // 수표(#), 56점(;), 6점(,), 456점(_), 45점(^), 46점(.), 5점("), 4점(@)
+
+  /** 묵자 1개에 대해 바른 점자 1개 + 시험 실수 기반 오답 점자 3개를 만든다. */
+  MB.makeBrailleChoices = (problem, unit, allUnits) => {
+    const want = MB.toCells(problem.braille);
+    const wantKey = normCells(want);
+    const banned = new Set([wantKey, ...(problem.alt || []).map((a) => normCells(MB.toCells(a)))]);
+    const isLoose = problem.tex.startsWith("fig:") && problem.braille.includes("\n");
+
+    const tMark = [], tSpace = [], tDot = [];
+    const seenCand = new Set(banned);
+    const push = (bucket, cells, flaw) => {
+      if (!cells.length) return;
+      const k = normCells(cells);
+      if (!k || seenCand.has(k)) return;
+      seenCand.add(k);
+      bucket.push({ cells, ascii: MB.toBrf(cells), correct: false, flaw });
+    };
+
+    // 티어 1: 표지(수표·로마자표·대문자표 등) 누락 또는 중복
+    if (want.length >= 2) {
+      want.forEach((m, i) => {
+        if (!MARK_MASKS.has(m)) return;
+        const drop = want.slice(0, i).concat(want.slice(i + 1));
+        push(tMark, drop, "표지 누락");
+        const dup = want.slice(0, i).concat([m, m], want.slice(i + 1));
+        push(tMark, dup, "표지 중복");
+      });
+    }
+
+    // 티어 2: 띄어쓰기 오류 (빈칸 삭제 또는 중간 삽입)
+    if (!isLoose && want.length >= 3) {
+      want.forEach((m, i) => {
+        if (m === 0 && i > 0 && i < want.length - 1) {
+          push(tSpace, want.slice(0, i).concat(want.slice(i + 1)), "띄어쓰기 붙임");
+        }
+      });
+      for (let i = 1; i < want.length; i++) {
+        if (want[i - 1] > 0 && want[i - 1] < 64 && want[i] > 0 && want[i] < 64) {
+          push(tSpace, want.slice(0, i).concat([0], want.slice(i)), "불필요한 띄어쓰기");
+        }
+      }
+    }
+
+    // 티어 3: 1점 추가/누락(실수 점형) 및 인접 2칸 뒤바뀜
+    const solidIdx = [];
+    want.forEach((m, i) => { if (m > 0 && m < 64) solidIdx.push(i); });
+    for (const i of solidIdx) {
+      for (let bit = 0; bit < 6; bit++) {
+        const next = want[i] ^ (1 << bit);
+        if (next <= 0 || next > 63) continue;
+        const copy = want.slice();
+        copy[i] = next;
+        push(tDot, copy, "점형 1점 오차");
+      }
+    }
+    for (let k = 1; k < solidIdx.length; k++) {
+      const a = solidIdx[k - 1], b = solidIdx[k];
+      if (b === a + 1 && want[a] !== want[b]) {
+        const copy = want.slice();
+        copy[a] = want[b]; copy[b] = want[a];
+        push(tDot, copy, "칸 순서 바뀜");
+      }
+    }
+
+    // 티어별 라운드로빈으로 다양한 실수 유형 3개 선별
+    const queues = [tSpace, tMark, tDot].map((arr, ti) =>
+      sortByHash(arr, `${problem.id}:p${ti}`, (x) => x.ascii));
+    const picked = [];
+    let more = true;
+    while (picked.length < 3 && more) {
+      more = false;
+      for (const q of queues) {
+        if (picked.length >= 3) break;
+        if (q.length) { picked.push(q.shift()); more = true; }
+      }
+    }
+
+    // 부족분 보충: 같은 과목 내 점자 거리가 가까운 다른 문제
+    if (picked.length < 3) {
+      const pool = [
+        ...unit.problems,
+        ...allUnits.filter((u) => u.subject === unit.subject && u.id !== unit.id).flatMap((u) => u.problems),
+      ].sort((a, b) => brailleDist(want, MB.toCells(a.braille)) - brailleDist(want, MB.toCells(b.braille)));
+      for (const cand of pool) {
+        if (picked.length >= 3) break;
+        const cc = MB.toCells(cand.braille);
+        const k = normCells(cc);
+        if (!k || seenCand.has(k)) continue;
+        seenCand.add(k);
+        picked.push({ cells: cc, ascii: MB.toBrf(cc), correct: false, flaw: "유사 점형" });
+      }
+    }
+
+    const correctItem = { cells: want, ascii: MB.toBrf(want), correct: true, flaw: "" };
+    return [correctItem, ...picked.slice(0, 3)].sort(
+      (a, b) => hash(problem.id + "|bpos|" + a.ascii) - hash(problem.id + "|bpos|" + b.ascii)
+    );
+  };
+
+  function shuffleCopy(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  /** 오기 점자 교정 주관식 1문항을 만든다 (수학·과학·영어·음악용). */
+  MB.makeProofFix = (problem, unit, allUnits) => {
+    const choices = MB.makeBrailleChoices(problem, unit, allUnits);
+    const bad = choices.find((c) => !c.correct);
+    return {
+      unit,
+      problem,
+      kind: "fix",
+      fixKind: "braille",
+      wrongBraille: bad.ascii,
+      flaw: bad.flaw,
+    };
+  };
+
+  function makeSpellingFix(item, koUnit) {
+    return {
+      unit: koUnit,
+      problem: {
+        id: item.id,
+        source: "맞춤법 교정",
+        tex: item.rightText,
+        braille: item.braille,
+        alt: item.alt,
+        hint: item.hint,
+        article: 0,
+        ko: true,
+        wrongText: item.wrongText,
+        wrongWord: item.wrongWord,
+        rightWord: item.rightWord,
+        rightText: item.rightText,
+      },
+      kind: "fix",
+      fixKind: "spelling",
+      wrongBraille: item.wrongBraille,
+      flaw: `${item.wrongWord} → ${item.rightWord}`,
+    };
+  }
+
+  function buildParagraphPool(units, subjects) {
+    // 100% 규정집 원문(규정 예문 + 참고표 예문)을 최우선으로 문단·수식 세트를 구성한다 (AI 출제 제외)
+    const rawEx = units
+      .filter((u) => subjects.includes(u.subject))
+      .flatMap((u) => [
+        ...u.problems.filter((p) => !p.old && p.source === "규정 예문"),
+        ...MB.unitNoteExamples(u),
+      ].filter((p) => !p.tex.startsWith("fig:") && !p.braille.includes("\n") && !(p.alt && p.alt.length))
+       .map((p) => ({ unit: u, problem: p })));
+    const rawSign = units
+      .filter((u) => subjects.includes(u.subject))
+      .flatMap((u) => u.problems
+        .filter((p) => !p.old && p.source === "규정 기호" && !p.tex.startsWith("fig:") && !p.braille.includes("\n") && !(p.alt && p.alt.length))
+        .map((p) => ({ unit: u, problem: p })));
+    const rich = shuffleCopy(rawEx.filter((x) => MB.toCells(x.problem.braille).length >= 5));
+    const restEx = shuffleCopy(rawEx.filter((x) => MB.toCells(x.problem.braille).length < 5));
+    const ordered = [...rich, ...restEx, ...shuffleCopy(rawSign)];
+    const groups = [];
+    for (let i = 0; i + 4 <= ordered.length && groups.length < 12; i += 4) {
+      const chunk = ordered.slice(i, i + 4);
+      const u0 = chunk[0].unit;
+      const lines = chunk.map((x) => ({ ...x.problem, subject: x.unit.subject }));
+      const p = {
+        id: `exam-para-${i / 4 + 1}`,
+        source: "규정 문단 점역",
+        tex: lines.map((x) => x.tex).join("\n"),
+        braille: lines.map((x) => x.braille).join("\n"),
+        hint: [...new Set(lines.map((x) => x.hint))].slice(0, 3).join(" / "),
+        article: lines[0].article,
+        ko: lines.some((x) => x.ko),
+        writeHint: "규정 예문 4줄을 차례대로 점역하세요 (줄바꿈: Enter 또는 Shift+Enter)",
+        paragraph: true,
+        lines,
+      };
+      groups.push({ unit: u0, problem: p, kind: "write" });
+    }
+    return groups;
+  }
+
+  /**
+   * 실전 모의고사 편성 (100% 규정집 원문 기반, AI 출제 제외).
+   * - mode "mixed" (기본, 10문항 · 점역 80% / 객관식 20%):
+   *   1~6번 문단·수식 세트 점역(각 4줄, 규정 예문 최우선) + 7~8번 점자 교정 주관식 + 9번 점자 읽기 + 10번 바른 점자 고르기
+   * - mode "fix" (교정 주관식 집중, 10문항):
+   *   국어는 한글 맞춤법 점자 교정 주관식 10문항, 그 외 과목은 오기 점자 교정 주관식 10문항
+   */
+  MB.buildExamDeck = (units, subjects, mode = "mixed", proofreadPool = MB.koreanProofread || []) => {
+    const koUnit = units.find((u) => u.subject === "국어") || units[0];
+    const regOnly = units
+      .filter((u) => subjects.includes(u.subject))
+      .flatMap((u) => [
+        ...MB.packProblems(u).filter((p) => p.source !== "AI 출제"),
+        ...MB.unitNoteExamples(u),
+      ].map((p) => ({ unit: u, problem: p })));
+    const singlePool = shuffleCopy(regOnly);
+
+    if (mode === "fix" || mode === "proofread") {
+      if (subjects.length === 1 && subjects[0] === "국어" && proofreadPool.length >= 10) {
+        return shuffleCopy(proofreadPool).slice(0, 10).map((it) => makeSpellingFix(it, koUnit));
+      }
+      if (subjects.includes("국어") && subjects.length > 1 && proofreadPool.length >= 5) {
+        const sp = shuffleCopy(proofreadPool).slice(0, 5).map((it) => makeSpellingFix(it, koUnit));
+        const other = singlePool.filter((x) => x.unit.subject !== "국어").slice(0, 5)
+          .map((x) => MB.makeProofFix(x.problem, x.unit, units));
+        return shuffleCopy([...sp, ...other]);
+      }
+      return singlePool.slice(0, 10).map((x) => MB.makeProofFix(x.problem, x.unit, units));
+    }
+
+    // 실전 모의고사 (총 10문항: 문단·수식 세트 6 + 교정 주관식 2 + 객관식 2)
+    const writes = buildParagraphPool(units, subjects).slice(0, 6);
+    while (writes.length < 6 && singlePool.length) writes.push({ ...singlePool.shift(), kind: "write" });
+
+    let fixes = [];
+    if (subjects.includes("국어") && proofreadPool.length >= 2) {
+      const spCount = subjects.length === 1 ? 2 : 1;
+      fixes.push(...shuffleCopy(proofreadPool).slice(0, spCount).map((it) => makeSpellingFix(it, koUnit)));
+    }
+    for (const cand of singlePool) {
+      if (fixes.length >= 2) break;
+      if (subjects.length > 1 && cand.unit.subject === "국어") continue;
+      fixes.push(MB.makeProofFix(cand.problem, cand.unit, units));
+    }
+    while (fixes.length < 2 && singlePool.length) {
+      const cand = singlePool.pop();
+      fixes.push(MB.makeProofFix(cand.problem, cand.unit, units));
+    }
+
+    const rest = singlePool.slice(2);
+    const readItem = {
+      ...rest[0],
+      kind: "read",
+      choices: MB.makeChoices(rest[0].problem, rest[0].unit, units),
+    };
+    const proofItem = {
+      ...rest[1],
+      kind: "proof",
+      choices: MB.makeBrailleChoices(rest[1].problem, rest[1].unit, units),
+    };
+    return [...writes, ...fixes, readItem, proofItem];
   };
 
   if (typeof module !== "undefined") module.exports = MB;

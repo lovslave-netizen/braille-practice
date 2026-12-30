@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const MB = require("../js/core.js");
 require("../js/quiz.js");
-for (const f of ["units", "math1", "math2", "science", "korean_ex", "korean", "english", "music"]) require(`../data/${f}.js`);
+for (const f of ["units", "math1", "math2", "science", "korean_ex", "korean", "english", "music", "proofread", "past_exams"]) require(`../data/${f}.js`);
 const translate = require("../tools/translate.js")(MB);
 const chem = require("../tools/chem.js");
 const hangul = require("../tools/hangul.js");
@@ -29,6 +29,34 @@ test("국어: 한글 점역기가 AI 출제를 모두 맞힌다", () => {
   const list = all.filter((p) => p.unit.subject === "국어" && p.source === "AI 출제");
   assert.ok(list.length > 100);
   for (const p of list) assert.ok(same(hangul(p.tex), p.braille), `${p.id} ${p.tex}\n${hangul(p.tex)}\n${p.braille}`);
+});
+
+test("국어 맞춤법 교정 주관식 36문항이 한글 점역기와 모두 일치한다", () => {
+  assert.ok(Array.isArray(MB.koreanProofread) && MB.koreanProofread.length >= 30);
+  for (const p of MB.koreanProofread) {
+    assert.ok(same(hangul(p.wrongText), p.wrongBraille), `${p.id} wrongText`);
+    assert.ok(same(hangul(p.rightWord), p.braille), `${p.id} rightWord`);
+    assert.ok(same(hangul(p.rightText), p.alt[0]), `${p.id} rightText`);
+    assert.notEqual(MB.toCells(p.wrongBraille).join(), MB.toCells(p.alt[0]).join(), p.id);
+  }
+});
+
+test("2024~2026년 45~50회 점역사 기출 23세트의 BRF·수식·이미지가 모두 정상이다", () => {
+  const katex = require("../vendor/katex/katex.min.js");
+  assert.equal(MB.pastExams.length, 23);
+  for (const ex of MB.pastExams) {
+    assert.ok(ex.trans.length > 0, ex.id);
+    assert.ok(ex.proofPages.length > 0, ex.id);
+    for (const pg of ex.proofPages) assert.ok(MB.toCells(pg).length > 0, ex.id);
+    for (const b of ex.trans) {
+      if (b.t === "img") assert.ok(fs.existsSync(path.join(__dirname, "..", b.v)), b.v);
+      else b.v.split(/(\$[^$]+\$)/).forEach((s) => {
+        if (s.startsWith("$") && s.endsWith("$") && s.length > 2) {
+          assert.doesNotThrow(() => katex.renderToString(s.slice(1, -1), { throwOnError: true, strict: false }), `${ex.id}: ${s}`);
+        }
+      });
+    }
+  }
 });
 
 test("문제 번호가 겹치지 않고 모든 점자가 칸으로 바뀐다", () => {

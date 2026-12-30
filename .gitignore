@@ -30,3 +30,11 @@ Thumbs.db
 *_ed25519
 id_rsa*
 id_ed25519*
+
+# 로컬 전용 (코드 지도 및 디자인 임시 시안/캡처)
+graphify-out/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/reference/
+.impeccable/questions/
+.impeccable/config.local.json

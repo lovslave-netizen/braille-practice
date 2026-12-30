@@ -76,3 +76,40 @@ test("채점: 다른 칸과 더 넣은 칸", () => {
   assert.deepEqual(MB.grade(c("a55b"), c("a99b")).ops.map((o) => o.t), ["same", "wrong", "wrong", "same"]);
   assert.deepEqual(MB.grade(c("ab"), c("abc")).ops.map((o) => o.t), ["same", "same", "extra"]);
 });
+
+test("점자 칸을 BRF와 점자 유니코드로 바꾼다", () => {
+  assert.equal(MB.toBrf([]), "");
+  assert.equal(MB.toUnicode([]), "");
+  assert.equal(MB.toBrf(c("#a`b\nc")), "#A B\nC");
+  assert.equal(MB.toUnicode([0, 1, 63, MB.NL, 60]), "\u2800\u2801\u283f\n\u283c");
+  // 모든 63개 점형이 toCells -> toBrf -> toCells 로 왕복 일치한다
+  for (const [, ch] of MB.TABLE) {
+    const cells = c(ch);
+    assert.deepEqual(c(MB.toBrf(cells)), cells, ch);
+  }
+});
+
+test("점자 입력 줄·칸 수 통계를 계산한다", () => {
+  assert.deepEqual(MB.padStats([]), { lines: 0, totalCells: 0, currentLineCells: 0, overLimitLines: 0 });
+  assert.deepEqual(MB.padStats(c("ab cd")), { lines: 1, totalCells: 5, currentLineCells: 5, overLimitLines: 0 });
+  const longLine = c("a".repeat(33) + "\n" + "b".repeat(10));
+  assert.deepEqual(MB.padStats(longLine, 32), { lines: 2, totalCells: 43, currentLineCells: 10, overLimitLines: 1 });
+});
+
+test("32칸 띄어쓰기 기준 워드랩: 30칸 뒤 5칸 단어는 통째로 다음 줄로 내려간다", () => {
+  assert.deepEqual(MB.wrapCells([], 32), []);
+  // 29칸 + 빈칸(30칸) + 5칸 단어 = 1줄 29칸, 2줄 5칸
+  const input = c("a".repeat(29) + " " + "bcdef");
+  const wrapped = MB.wrapCells(input, 32);
+  assert.equal(MB.toBrf(wrapped), "A".repeat(29) + "\nBCDEF");
+  assert.equal(MB.padStats(wrapped, 32).overLimitLines, 0);
+  // 26칸 + 빈칸(27칸) + 5칸 단어 = 딱 32칸 -> 내려가지 않고 1줄 유지
+  const fit = c("a".repeat(26) + " " + "bcdef");
+  assert.equal(MB.toBrf(MB.wrapCells(fit, 32)), "A".repeat(26) + " BCDEF");
+  // 띄어쓰기 없는 35칸 단어 -> 32칸 + 3칸 분할
+  const huge = c("a".repeat(35));
+  assert.equal(MB.toBrf(MB.wrapCells(huge, 32)), "A".repeat(32) + "\nAAA");
+  // 사용자가 친 명시적 줄바꿈도 그대로 유지
+  const explicit = c("abc\ndef");
+  assert.equal(MB.toBrf(MB.wrapCells(explicit, 32)), "ABC\nDEF");
+});

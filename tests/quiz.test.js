@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const MB = require("../js/core.js");
 require("../js/quiz.js");
-for (const f of ["units", "math1", "math2", "science", "korean_ex", "korean", "english", "music"]) require(`../data/${f}.js`);
+for (const f of ["units", "math1", "math2", "science", "korean_ex", "korean", "english", "music", "proofread"]) require(`../data/${f}.js`);
 
 test("짧은 기호와 예문이 3~5개씩 묶여 연습 문제 수가 줄어든다", () => {
   const m01 = MB.units.find((u) => u.id === "m01");
@@ -112,4 +112,57 @@ test("단독 기호 4지선다: 정답과 점자가 같은 기호는 오답으�
   assert.equal(choices.filter((x) => x.correct).length, 1);
   assert.ok(!choices.some((x) => x.problem.id === "a2"));
   assert.ok(choices.some((x) => x.problem.id === "b1"));
+});
+
+test("점자 교정 4지선다: 전체 단원 모든 문제에서 정답·alt 충돌 없이 4개 점자 보기가 만들어진다", () => {
+  const norm = (cells) => MB.lines(cells).map((r) => r.join(",")).join("\n");
+  for (const u of MB.units) {
+    for (const p of MB.packProblems(u)) {
+      const choices = MB.makeBrailleChoices(p, u, MB.units);
+      assert.equal(choices.length, 4, p.id);
+      assert.equal(choices.filter((c) => c.correct).length, 1, p.id);
+      const banned = new Set((p.alt || []).map((a) => norm(MB.toCells(a))));
+      const seen = new Set();
+      for (const c of choices) {
+        assert.ok(Array.isArray(c.cells) && c.cells.length > 0, p.id);
+        const k = norm(c.cells);
+        assert.ok(!seen.has(k), `교정 보기 중복: ${p.id}`);
+        seen.add(k);
+        if (!c.correct) assert.ok(!banned.has(k), `교정 오답이 대안 정답(alt)과 충돌: ${p.id}`);
+      }
+    }
+  }
+});
+
+test("단원 문단 쓰기: 참고표 규정 예문을 포함해 4줄짜리 문단·수식 세트로 묶는다", () => {
+  const extraCount = MB.units.reduce((n, u) => n + MB.unitNoteExamples(u).length, 0);
+  assert.ok(extraCount >= 140, `참고표 추가 규정 예문 수 부족: ${extraCount}`);
+  for (const id of ["k07", "m02", "s02", "e02", "mu02"]) {
+    const u = MB.units.find((x) => x.id === id);
+    const deck = MB.buildParagraphDeck(u, 4);
+    assert.ok(deck.length > 0, id);
+    assert.ok(deck.some((x) => x.paragraph && x.lines.length >= 2 && x.braille.includes("\n")), id);
+    for (const item of deck) assert.ok(MB.toCells(item.braille).length > 0, item.id);
+  }
+});
+
+test("실전 모의고사 덱 편성: 쓰기 80%(문단6+교정주관식2)·객관식 20%(2) 및 교정 주관식 10문항을 만든다", () => {
+  for (const subjects of [["국어"], ["수학"], ["과학"], ["영어"], ["음악"], ["국어", "수학", "과학", "영어", "음악"]]) {
+    const mixed = MB.buildExamDeck(MB.units, subjects, "mixed");
+    assert.equal(mixed.length, 10);
+    assert.equal(mixed.filter((x) => x.kind === "write").length, 6);
+    assert.equal(mixed.filter((x) => x.kind === "fix").length, 2);
+    assert.equal(mixed.filter((x) => x.kind === "read" || x.kind === "proof").length, 2);
+    assert.ok(mixed.filter((x) => x.kind === "write").every((x) => x.problem.paragraph && x.problem.lines.length === 4));
+    for (const fx of mixed.filter((x) => x.kind === "fix")) {
+      assert.ok(MB.toCells(fx.wrongBraille).length > 0);
+      assert.ok(MB.toCells(fx.problem.braille).length > 0);
+    }
+    const fixOnly = MB.buildExamDeck(MB.units, subjects, "fix");
+    assert.equal(fixOnly.length, 10);
+    assert.ok(fixOnly.every((x) => x.kind === "fix" && MB.toCells(x.wrongBraille).length > 0));
+    if (subjects.length === 1 && subjects[0] === "국어") {
+      assert.ok(fixOnly.every((x) => x.fixKind === "spelling"));
+    }
+  }
 });

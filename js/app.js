@@ -9,10 +9,10 @@
   const read = MB.makeReader(MB.units);
   const titleOf = (u) => `${u.subject} ${u.no}단원 ${u.title}`;
   const GROUPS = [
-    ["국어", ["국어"], "한글 점자"],
-    ["수학·과학", ["수학", "과학"], "수학 점자, 과학 점자"],
-    ["영어 (UEB)", ["영어"], "통일영어점자 (UEB)"],
-    ["음악", ["음악"], "서양 음악 점자 · 국제 공통"],
+    ["국어", ["국어"], "한글 점자 제1~74항", "한글", "국어"],
+    ["영어 (UEB)", ["영어"], "통일영어점자 1·2급", "영어", "영어 (UEB)"],
+    ["수학·과학", ["수학", "과학"], "수식·기호·화학식·구조식", "수학", "수학·과학"],
+    ["음악", ["음악"], "서양 음악 점자 · 국제 공통", "음악", "악보"],
   ];
   const groupOf = (u) => GROUPS.find(([, subjects]) => subjects.includes(u.subject));
   const unitsOf = (group) => MB.units.filter((u) => group[1].includes(u.subject));
@@ -35,6 +35,7 @@
   let onKeyDown = null, onKeyUp = null, onBlur = null;
   const navBtns = {
     exam: document.getElementById("nav-exam"),
+    free: document.getElementById("nav-free"),
     ref: document.getElementById("nav-ref"),
     kbd: document.getElementById("nav-kbd"),
   };
@@ -68,6 +69,23 @@
     return n;
   }
   const button = (text, onclick, cls = "", more = {}) => el("button", { type: "button", class: cls, onclick, ...more }, text);
+
+  const ICONS = {
+    arrowLeft: '<path d="M10.5 3.5 5 9l5.5 5.5M5.5 9h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    arrowRight: '<path d="M7.5 3.5 13 9l-5.5 5.5M12.5 9h-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    check: '<path d="M3.5 9.5 7.2 13.2 14.5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    moon: '<path d="M14.2 11.4A5.8 5.8 0 0 1 6.6 3.8a5.8 5.8 0 1 0 7.6 7.6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    sun: '<circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    external: '<path d="M10.5 3.5h4v4M14 4 8.5 9.5M7 4.5H4.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    copy: '<rect x="6.5" y="6.5" width="8" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11.5 6.5V4.2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    download: '<path d="M9 3.5v8M5.8 8.5 9 11.7l3.2-3.2M3.8 14.2h10.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  };
+  function icon(name, size = 16) {
+    const s = el("span", { class: "ico", "aria-hidden": "true" });
+    s.innerHTML = `<svg viewBox="0 0 18 18" width="${size}" height="${size}">${ICONS[name] || ""}</svg>`;
+    return s;
+  }
+  const backBtn = (label, onclick) => el("button", { type: "button", class: "quiet", onclick }, icon("arrowLeft", 15), label);
 
   function tex(src, display = false) {
     const n = el("span", { class: "formula" });
@@ -152,8 +170,8 @@
     return el("div", { class: "lines spatial" }, rows.map((r) => el("span", { class: "braille oneline" }, r.length ? r : cell(0))));
   }
 
-  /** 공통 6점 입력기 (6키 동시 입력 + 래치 모드 + 실시간 미리보기 + 다시 쓰기 + 화면 키패드) */
-  function createPad({ initial = [], onChange = () => {}, onEnter = () => {}, lockedFn = () => false } = {}) {
+  /** 공통 6점 입력기 (6키 동시 입력 + 래치 모드 + 실시간 미리보기 + 다시 쓰기 + 화면 키패드 + 선택적 워드랩) */
+  function createPad({ initial = [], onChange = () => {}, onEnter = () => {}, lockedFn = () => false, wrap = 0 } = {}) {
     let cells = initial.slice();
     let caret = cells.length;
     let latchMask = 0;
@@ -229,24 +247,49 @@
     function draw() {
       const live = getInputMode() === "latch" ? latchMask : (chord.mask || latchMask);
       for (const [bit, btn] of kpDots) btn.classList.toggle("on", (live & bit) !== 0);
-      if (spaceBtn) spaceBtn.firstChild.textContent = latchMask ? "칸 입력 ✓" : "Space";
+      if (spaceBtn) spaceBtn.firstChild.textContent = latchMask ? "칸 입력" : "Space";
 
-      const rows = [[]];
-      cells.forEach((m, i) => {
-        if (i === caret) {
-          if (live) rows.at(-1).push(el("span", { class: "live-cell", title: "입력 중인 점자" }, cell(live)));
-          rows.at(-1).push(el("span", { class: "caret" }));
-        }
-        if (m === MB.NL) { rows.push([]); return; }
-        const c = cell(m);
-        c.addEventListener("click", () => { caret = i + 1; draw(); });
-        rows.at(-1).push(c);
-      });
-      if (caret === cells.length) {
-        if (live) rows.at(-1).push(el("span", { class: "live-cell", title: "입력 중인 점자" }, cell(live)));
-        rows.at(-1).push(el("span", { class: "caret" }));
+      const pushCaret = (arr) => {
+        if (live) arr.push(el("span", { class: "live-cell", title: "입력 중인 점자" }, cell(live)));
+        arr.push(el("span", { class: "caret" }));
+      };
+
+      let rows;
+      if (wrap > 0) {
+        const vrows = MB.wrapRows(cells, wrap);
+        let placed = false;
+        rows = vrows.map((vr, rIdx) => {
+          const dom = [];
+          for (const item of vr) {
+            if (!placed && item.idx === caret) { pushCaret(dom); placed = true; }
+            const c = cell(item.mask);
+            c.addEventListener("click", () => { caret = item.idx + 1; draw(); });
+            dom.push(c);
+          }
+          // 명시적 줄바꿈(MB.NL) 직전 커서 처리: 다음 시각 줄의 첫 idx보다 caret이 작거나 같으면 이 줄 끝에 둔다
+          if (!placed && rIdx < vrows.length - 1) {
+            const nextStart = vrows.slice(rIdx + 1).flat().at(0);
+            const curEnd = vr.length ? vr.at(-1).idx + 1 : -1;
+            if (cells[caret] === MB.NL && (curEnd === caret || (!vr.length && (!nextStart || caret < nextStart.idx)))) {
+              pushCaret(dom); placed = true;
+            }
+          }
+          return dom;
+        });
+        if (!placed) pushCaret(rows.at(-1));
+      } else {
+        rows = [[]];
+        cells.forEach((m, i) => {
+          if (i === caret) pushCaret(rows.at(-1));
+          if (m === MB.NL) { rows.push([]); return; }
+          const c = cell(m);
+          c.addEventListener("click", () => { caret = i + 1; draw(); });
+          rows.at(-1).push(c);
+        });
+        if (caret === cells.length) pushCaret(rows.at(-1));
       }
       if (!cells.length && !live) rows[0].push(el("span", { class: "empty" }, getInputMode() === "latch" ? "한 점씩 누르고 스페이스로 한 칸 입력" : "여기에 점자를 입력하세요"));
+      pad.classList.toggle("multiline", rows.length > 1);
       pad.replaceChildren(...rows.map((r) => el("div", { class: "braille padline" }, r)));
     }
 
@@ -303,33 +346,131 @@
     };
   }
 
+  /** 여러 문장·수식이 줄바꿈으로 묶인 문단/수식 세트를 깔끔한 번호 줄 목록으로 그린다. */
+  function renderLines(p, defaultSubject) {
+    return el("ol", { class: "para-lines" }, p.lines.map((line, idx) =>
+      el("li", {},
+        el("span", { class: "para-no" }, String(idx + 1)),
+        el("span", { class: "para-body" }, rich(line.tex, line.subject || defaultSubject, false)))));
+  }
+
   function show(...nodes) {
     setKeyHandlers({});
     app.className = "";
     app.replaceChildren(...nodes);
-    who.textContent = user ? "ID: " + user : "";
+    who.textContent = user ? user : "";
     scrollTo(0, 0);
   }
 
   const goHome = () => (user ? subjectView() : startView());
 
-  // ---- 시작 (ID + 4자리 PIN 입력) ----
+  // ---- 시작 (들어가기 + ID 만들기 팝업) ----
   function startView() {
     setNav(null);
     if (syncEl) syncEl.textContent = "";
-    const input = el("input", { id: "uid", autocomplete: "username", maxlength: 20, placeholder: "예: 점자_1", value: localStorage.getItem("mathbraille:lastId") || "" });
-    const pinInput = el("input", { id: "upin", type: "password", inputmode: "numeric", autocomplete: "current-password", maxlength: 4, placeholder: "숫자 4자리 (예: 1234)" });
+    const lastId = localStorage.getItem("mathbraille:lastId") || "";
+    let busy = false;
+    const synced = Boolean(store.getSyncUrl());
+
+    const input = el("input", { id: "uid", autocomplete: "username", maxlength: 20, placeholder: "이름을 입력하세요", value: lastId });
+    const pinInput = el("input", { id: "upin", type: "password", inputmode: "numeric", autocomplete: "current-password", maxlength: 4, placeholder: "숫자 4자리" });
     const msg = el("p", { class: "error", role: "alert" });
-    const go = el("button", { class: "main", type: "submit" }, "시작");
-    let pending = null, busy = false;
+    const go = el("button", { class: "main", type: "submit" }, "들어가기", icon("arrowRight", 16));
+    const setGoLabel = (text, withArrow = true) => {
+      go.replaceChildren(...(withArrow ? [text, icon("arrowRight", 16)] : [text]));
+    };
 
     const enter = (id) => {
       user = id;
       localStorage.setItem("mathbraille:lastId", id);
-      if (syncEl) syncEl.textContent = store.getSyncUrl() ? "구글 시트 연결됨" : "이 PC에만 저장";
+      if (syncEl) syncEl.textContent = store.getSyncUrl() ? "동기화 연결됨" : "로컬 저장";
       store.push(id);
       subjectView();
     };
+
+    // ---- ID 만들기 팝업 (<dialog>) ----
+    const sId = el("input", { id: "su-id", autocomplete: "username", maxlength: 20, placeholder: "사용할 이름 (한글·영문·숫자)" });
+    const sPin = el("input", { id: "su-pin", type: "password", inputmode: "numeric", autocomplete: "new-password", maxlength: 4, placeholder: "숫자 4자리" });
+    const sMsg = el("p", { class: "error", role: "alert" });
+    const sSubmit = el("button", { class: "main", type: "submit" }, "가입하기");
+    const sFormWrap = el("div", { class: "modal-body" });
+    const sDoneWrap = el("div", { class: "modal-done", hidden: true });
+    const sDoneText = el("p", { class: "done-msg" });
+    let createdId = null, sBusy = false;
+
+    const dialog = el("dialog", { class: "signup-dialog", "aria-labelledby": "su-title" });
+    const closeDialog = () => { if (dialog.open) dialog.close(); };
+
+    const sForm = el("form", {
+      class: "modal-form",
+      async onsubmit(e) {
+        e.preventDefault();
+        if (sBusy) return;
+        const id = sId.value.trim();
+        const pin = sPin.value.trim();
+        if (!store.validId(id)) { sMsg.textContent = "이름은 한글, 영어, 숫자, _ - 만 20자까지 쓸 수 있습니다."; sId.focus(); return; }
+        if (!store.validPin(pin)) { sMsg.textContent = "비밀번호는 숫자 4자리로 입력해 주세요."; sPin.focus(); return; }
+
+        if (store.getSyncUrl()) {
+          sBusy = true; sSubmit.disabled = true; sSubmit.textContent = "이름 확인 중…";
+          const res = await store.pull(id, pin);
+          sBusy = false; sSubmit.disabled = false; sSubmit.textContent = "가입하기";
+          if (res.badPin || res.exists) {
+            sMsg.textContent = `"${id}"는 이미 사용 중인 이름입니다. 다른 이름을 입력해 주세요.`;
+            sId.select();
+            return;
+          }
+        } else if (store.exists(id)) {
+          sMsg.textContent = `"${id}"는 이미 있는 이름입니다. 다른 이름을 입력해 주세요.`;
+          sId.select();
+          return;
+        }
+
+        store.create(id, pin);
+        createdId = id;
+        input.value = id;
+        pinInput.value = pin;
+        sFormWrap.hidden = true;
+        sDoneWrap.hidden = false;
+        sDoneText.textContent = `"${id}" 가입이 완료되었습니다.`;
+      },
+    },
+      el("div", { class: "field" }, el("label", { for: "su-id" }, "이름 (ID)"), sId),
+      el("div", { class: "field" }, el("label", { for: "su-pin" }, "비밀번호 (숫자 4자리)"), sPin),
+      sMsg,
+      el("div", { class: "row", style: "margin-top:.25rem" },
+        button("취소", closeDialog),
+        sSubmit));
+    sFormWrap.append(sForm);
+
+    sDoneWrap.append(
+      el("div", { class: "done-badge" }, icon("check", 20)),
+      sDoneText,
+      el("p", { class: "soft small" }, "방금 만든 ID와 4자리 비밀번호로 지금 바로 시작할 수 있습니다."),
+      el("div", { class: "row", style: "margin-top:.75rem;justify-content:center" },
+        button("닫기", closeDialog),
+        button("바로 시작하기", () => { closeDialog(); if (createdId) enter(createdId); }, "main")));
+
+    dialog.append(
+      el("div", { class: "modal-head" },
+        el("h2", { id: "su-title" }, "ID 만들기"),
+        button("닫기", closeDialog, "quiet")),
+      sFormWrap, sDoneWrap);
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) closeDialog(); });
+    sId.addEventListener("input", () => { sMsg.textContent = ""; });
+    sPin.addEventListener("input", () => { sMsg.textContent = ""; });
+
+    function openSignup() {
+      createdId = null;
+      sId.value = "";
+      sPin.value = "";
+      sMsg.textContent = "";
+      sFormWrap.hidden = false;
+      sDoneWrap.hidden = true;
+      dialog.showModal();
+      sId.focus();
+    }
+
     const form = el("form", {
       class: "start",
       async onsubmit(e) {
@@ -337,54 +478,51 @@
         if (busy) return;
         const id = input.value.trim();
         const pin = pinInput.value.trim();
-        if (!store.validId(id)) { msg.textContent = "ID는 한글, 영어, 숫자, _ - 만 20자까지 쓸 수 있습니다."; input.focus(); return; }
-        if (!store.validPin(pin)) { msg.textContent = "비밀번호(PIN)는 숫자 4자리로 입력해 주세요."; pinInput.focus(); return; }
-        if (pending && pending.id === id && pending.pin === pin) { store.create(id, pin); return enter(id); }
+        if (!store.validId(id)) { msg.textContent = "이름은 한글, 영어, 숫자, _ - 만 20자까지 쓸 수 있습니다."; input.focus(); return; }
+        if (!store.validPin(pin)) { msg.textContent = "비밀번호는 숫자 4자리로 입력해 주세요."; pinInput.focus(); return; }
 
         if (store.getSyncUrl()) {
-          busy = true; go.disabled = true; go.textContent = "기록 확인 중…";
+          busy = true; go.disabled = true; setGoLabel("기록 확인 중…", false);
           const res = await store.pull(id, pin);
-          busy = false; go.disabled = false; go.textContent = "시작";
-          if (res.badPin) { msg.textContent = "비밀번호(PIN)가 틀렸습니다. 다시 확인해 주세요."; pinInput.select(); return; }
+          busy = false; go.disabled = false; setGoLabel("들어가기");
+          if (res.badPin) { msg.textContent = "비밀번호가 맞지 않습니다. 다시 확인해 주세요."; pinInput.select(); return; }
           if (res.exists) return enter(id);
         } else if (store.exists(id)) {
-          if (!store.checkLocalPin(id, pin)) { msg.textContent = "비밀번호(PIN)가 틀렸습니다. 다시 확인해 주세요."; pinInput.select(); return; }
+          if (!store.checkLocalPin(id, pin)) { msg.textContent = "비밀번호가 맞지 않습니다. 다시 확인해 주세요."; pinInput.select(); return; }
           return enter(id);
         }
-        pending = { id, pin };
-        msg.textContent = `"${id}"는 처음 쓰는 ID입니다. 입력한 4자리 PIN으로 새로 시작할까요?`;
-        go.textContent = "새로 시작";
+        msg.textContent = `"${id}" 기록을 찾을 수 없습니다. 처음이시면 ‘ID 만들기’로 먼저 가입해 주세요.`;
       },
     },
-      el("h1", {}, "점자 연습"),
-      el("label", { for: "uid" }, "ID"),
-      input,
-      el("label", { for: "upin" }, "비밀번호 (숫자 4자리 PIN)"),
-      pinInput,
-      msg, go,
-      el("p", { class: "soft small" }, store.getSyncUrl()
-        ? "ID와 4자리 PIN으로 기록이 보호되며, 다른 PC에서도 이어서 할 수 있습니다."
-        : "ID와 4자리 PIN으로 기록을 보호합니다. 다른 PC에서도 이어 하려면 아래에서 구글 시트 주소를 연결하세요."));
+      el("div", { class: "start-head" },
+        el("h2", {}, "연습 시작"),
+        el("span", { class: "sync-badge" + (synced ? "" : " local") }, synced ? "동기화 연결됨" : "로컬 저장")),
+      el("div", { class: "field" }, el("label", { for: "uid" }, "이름 (ID)"), input),
+      el("div", { class: "field" }, el("label", { for: "upin" }, "비밀번호 (4자리)"), pinInput),
+      msg,
+      el("div", { class: "signup-row" },
+        el("span", { class: "soft small" }, "처음이신가요?"),
+        button("ID 만들기", openSignup, "signup-trigger")),
+      go,
+      el("p", { class: "start-foot" }, synced
+        ? "ID와 4자리 비밀번호로 기록이 보호되며, 다른 PC에서도 이어서 할 수 있습니다."
+        : "ID와 4자리 비밀번호로 이 브라우저의 기록을 보호합니다."));
 
-    // 구글 시트 주소 설정 (접기/펼치기)
-    const urlInput = el("input", { type: "url", placeholder: "https://script.google.com/macros/s/.../exec", value: store.getSyncUrl() });
-    const urlMsg = el("p", { class: "soft small" });
-    const syncDetails = el("details", { class: "panel", style: "max-width:28rem;margin:1.25rem auto 0" },
-      el("summary", { style: "cursor:pointer;font-weight:700" }, "구글 시트 동기화 주소 설정"),
-      el("p", { class: "soft small", style: "margin:.6rem 0" }, "Apps Script 웹앱 주소를 넣으면 여러 PC에서 기록이 자동으로 이어집니다."),
-      urlInput,
-      el("div", { class: "actions row" },
-        button("주소 저장", () => {
-          if (!store.setSyncUrl(urlInput.value)) { urlMsg.textContent = "https:// 로 시작하는 주소를 넣거나 비워 두세요."; return; }
-          urlMsg.textContent = urlInput.value.trim() ? "저장했습니다. 이제 로그인하면 구글 시트와 동기화됩니다." : "주소를 비웠습니다. 이 브라우저에만 저장합니다.";
-        }, "main"),
-        button("연결 해제", () => { store.setSyncUrl(""); urlInput.value = ""; urlMsg.textContent = "연결을 해제했습니다."; })),
-      urlMsg);
+    const intro = el("section", { class: "start-intro" },
+      el("h1", {}, "여섯 개 점으로 익히는", el("br"), "점자 연습실"),
+      el("p", { class: "start-lead" }, "2024 개정 한국 점자 규정과 통일영어점자(UEB)를 6키 동시 입력, 4지선다 읽기, 실전 모의고사로 연습합니다."),
+      el("div", { class: "sign-board" }, GROUPS.map((g) => {
+        const count = unitsOf(g).length;
+        return el("div", { class: "sign-item" },
+          el("span", { class: "sign-code" }, g[3]),
+          el("span", { class: "sign-title" }, g[4]),
+          el("span", { class: "sign-sub" }, `${g[2]} · ${count}단원`));
+      })));
 
-    const resetPending = () => { pending = null; msg.textContent = ""; go.textContent = "시작"; };
-    input.addEventListener("input", resetPending);
-    pinInput.addEventListener("input", resetPending);
-    show(form, syncDetails);
+    const clearMsg = () => { msg.textContent = ""; };
+    input.addEventListener("input", clearMsg);
+    pinInput.addEventListener("input", clearMsg);
+    show(el("div", { class: "start-shell" }, intro, form), dialog);
     (input.value ? pinInput : input).focus();
   }
 
@@ -396,14 +534,15 @@
     setNav(null);
     const data = store.load(user);
     show(
-      el("div", { class: "row" },
-        el("h1", {}, "과목"),
-        button("실전 모의고사 (20문항)", () => MB.extras.examView(ui), "push")),
+      el("div", { class: "row page-head" },
+        el("h1", {}, "과목 선택"),
+        button("실전 모의고사", () => MB.extras.examView(ui), "push")),
       el("ol", { class: "units" }, GROUPS.map((g) => {
         const units = unitsOf(g), s = MB.summary(data.attempts, units.flatMap((u) => MB.allItems(MB.packProblems(u))));
         const last = data.last[g[0]], u = last && MB.units.find((x) => x.id === last.unit);
         return el("li", {},
-          el("div", {}, el("h2", {}, g[0]),
+          el("span", { class: "unit-badge" }, g[3]),
+          el("div", { class: "unit-meta" }, el("h2", {}, g[4]),
             el("p", { class: "soft small" }, `${g[2]} · ${units.length}단원 · ${s.total}문제 중 ${s.solved.length}개 맞힘`), progress(s, g[0])),
           el("div", { class: "row" },
             u ? button(`이어서 하기: ${titleOf(u)}`, () => practiceView(u, last.mode || "mix", last.problem)) : null,
@@ -417,14 +556,15 @@
     const data = store.load(user);
     const spot = data.last[group[0]], last = spot && MB.units.find((u) => u.id === spot.unit);
     show(
-      el("div", { class: "row" },
-        button("← 과목", subjectView, "quiet"),
-        el("h1", {}, group[0] + " 점자 연습"),
+      el("div", { class: "row page-head" },
+        backBtn("과목", subjectView),
+        el("h1", {}, group[0]),
         last && button(`이어서 하기: ${titleOf(last)}`, () => practiceView(last, spot.mode || "mix", spot.problem), "main push")),
       el("ol", { class: "units" }, unitsOf(group).map((u) => {
         const s = MB.summary(data.attempts, MB.allItems(MB.packProblems(u)));
         return el("li", {},
-          el("div", {},
+          el("span", { class: "unit-badge" }, String(u.no).padStart(2, "0")),
+          el("div", { class: "unit-meta" },
             el("h2", {}, titleOf(u)),
             el("p", { class: "soft small" }, `${u.articles} · ${s.total}문제 중 ${s.solved.length}개 맞힘`),
             progress(s, u.title)),
@@ -466,7 +606,7 @@
       el("table", { class: "rules" }, el("tbody", {}, u.rules.map(([a, text]) =>
         el("tr", {}, el("th", { scope: "row" }, u.subject === "영어" ? `${a}단계` : (a ? `제${a}항` : "부록")), el("td", {}, prose(text)))))));
     show(
-      el("div", { class: "row" }, button("← 단원", () => unitsView(groupOf(u)), "quiet"), el("h1", {}, titleOf(u) + " 배우기"),
+      el("div", { class: "row page-head" }, backBtn("단원", () => unitsView(groupOf(u))), el("h1", {}, titleOf(u) + " 배우기"),
         button("연습하기", () => practiceView(u, "mix"), "main push")),
       rules,
       u.learn.length ? section("기호", "", u.learn) : "",
@@ -477,7 +617,7 @@
   }
 
   // ---- 연습하기 ----
-  const MODES = [["mix", "섞어 풀기"], ["write", "쓰기만"], ["read", "읽기만"]];
+  const MODES = [["mix", "섞어 풀기"], ["write", "쓰기만"], ["para", "문단 쓰기"], ["read", "읽기만"]];
   function practiceView(u, mode = "mix", startId) {
     setNav(null);
     if (mode === "all") mode = "mix";
@@ -485,7 +625,9 @@
     const wrong = new Set(MB.summary(store.load(user).attempts, MB.allItems(packed)).wrong);
     const list = mode === "wrong"
       ? MB.buildDeck(packed, "mix").filter((item) => wrong.has(item.id))
-      : MB.buildDeck(packed, mode);
+      : mode === "para"
+        ? MB.buildParagraphDeck(u, 4)
+        : MB.buildDeck(packed, mode);
     if (!list.length) return unitsView(groupOf(u));
     let at = Math.max(0, list.findIndex((p) => p.id === startId));
     let graded = null, tries = 0, choices = [], choiceBtns = [];
@@ -493,7 +635,7 @@
     const isWrite = () => list[at].kind === "write";
     const locked = () => graded === "correct" || graded === "shown";
 
-    const count = el("span", { "aria-live": "polite" });
+    const count = el("span", { class: "count-chip", "aria-live": "polite" });
     const kindBadge = el("span", { class: "kind" });
     const source = el("span");
     const article = el("span", { class: "soft small" });
@@ -508,12 +650,12 @@
     const answerBtn = button("정답 보기", () => { peek(); if (isWrite()) padWidget.focus(); });
     const prev = button("이전", () => move(-1));
     const next = button("다음", () => move(1));
-    const guide = el("p", { class: "soft small" });
+    const guide = el("p", { class: "guide-bar" });
     const modeBar = mode === "wrong" ? null : el("div", { class: "modes row push" },
       MODES.map(([m, label]) => button(label, () => practiceView(u, m), "", { "aria-pressed": String(mode === m) })));
 
     show(
-      el("div", { class: "row" }, button("← 단원", () => unitsView(groupOf(u)), "quiet"),
+      el("div", { class: "row page-head" }, backBtn("단원", () => unitsView(groupOf(u))),
         el("h1", {}, titleOf(u) + (mode === "wrong" ? " · 틀린 문제" : "")), button("배우기", () => learnView(u), "push")),
       el("div", { class: "bar row" }, count, kindBadge, source, article, modeBar),
       question, padWidget.root, choicesBox, flag,
@@ -581,9 +723,11 @@
       check.hidden = !write;
       check.textContent = "확인";
       if (write) {
-        question.className = "question" + (/[가-힣]/.test(p.tex) && p.tex.length > 14 && !p.tex.startsWith("fig:") ? " text" : "");
+        question.className = "question" + (p.paragraph ? " para-q" : (/[가-힣]/.test(p.tex) && p.tex.length > 14 && !p.tex.startsWith("fig:") ? " text" : ""));
         const more = [p.label, p.print2, p.writeHint].filter(Boolean).join(" · ");
-        question.replaceChildren(rich(p.tex, u.subject, true), more ? el("p", { class: "label" }, more) : "");
+        question.replaceChildren(
+          p.paragraph ? renderLines(p, u.subject) : rich(p.tex, u.subject, true),
+          more ? el("p", { class: "label" }, more) : "");
         guide.textContent = getInputMode() === "latch"
           ? "래치 모드: F D S(1 2 3점) J K L(4 5 6점) 한 점씩 누르고 스페이스/엔터 = 한 칸 입력. Esc = 다시 쓰기"
           : "F D S = 1 2 3점, J K L = 4 5 6점을 함께 눌렀다 떼면 한 칸. 스페이스 = 빈칸, Esc = 다시 쓰기, 엔터 = 확인 후 다음, Shift+엔터 = 줄 바꾸기";
@@ -681,7 +825,7 @@
   }
 
   const ui = {
-    el, button, rich, prose, cell, braille, reading, show, setNav, setKeyHandlers,
+    el, button, icon, backBtn, rich, renderLines, prose, cell, braille, reading, show, setNav, setKeyHandlers,
     getInputMode, setInputMode, createPad, store, getUser: () => user, goHome, articleName, app,
   };
 
@@ -693,13 +837,22 @@
 
   document.getElementById("home").addEventListener("click", goHome);
   navBtns.exam.addEventListener("click", () => MB.extras.examView(ui));
+  navBtns.free.addEventListener("click", () => MB.extras.freePracticeView(ui));
   navBtns.ref.addEventListener("click", () => MB.extras.referenceView(ui));
   navBtns.kbd.addEventListener("click", () => MB.extras.keyboardCheckView(ui));
-  document.getElementById("theme").addEventListener("click", () => {
-    const now = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-    const to = now === "dark" ? "light" : "dark";
+
+  const themeBtn = document.getElementById("theme");
+  const currentTheme = () => document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  function syncThemeBtn() {
+    const dark = currentTheme() === "dark";
+    themeBtn.replaceChildren(icon(dark ? "sun" : "moon", 14), dark ? "라이트" : "다크");
+  }
+  themeBtn.addEventListener("click", () => {
+    const to = currentTheme() === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = to;
     localStorage.setItem("mathbraille:theme", to);
+    syncThemeBtn();
   });
+  syncThemeBtn();
   startView();
 })();

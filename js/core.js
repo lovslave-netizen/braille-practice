@@ -14,7 +14,12 @@
   });
 
   const byChar = new Map([[" ", 0], ["`", 0]]); // 규정 원문에서 ` 는 빈칸이다 (BrailleStudio 와 다름)
-  for (const [dots, ch] of MB.TABLE) byChar.set(ch, [...dots].reduce((m, d) => m | (1 << (d - 1)), 0));
+  const byMask = new Array(64).fill(" ");
+  for (const [dots, ch] of MB.TABLE) {
+    const mask = [...dots].reduce((m, d) => m | (1 << (d - 1)), 0);
+    byChar.set(ch, mask);
+    byMask[mask] = ch.toUpperCase();
+  }
   byChar.set("~", byChar.get("^"));
   byChar.set("{", byChar.get("["));
   MB.NL = 64; // 줄바꿈 칸. 점자 문자열에서는 \n
@@ -25,6 +30,90 @@
       if (!byChar.has(ch)) throw new Error("점자로 바꿀 수 없는 글자: " + ch);
       return byChar.get(ch);
     });
+
+  /** 점자 칸 배열을 표준 BRF(대문자 ASCII) 문자열로 바꾼다. */
+  MB.toBrf = (cells) => (cells || []).map((c) => (c === MB.NL ? "\n" : byMask[c & 63] || " ")).join("");
+
+  /** 점자 칸 배열을 점자 유니코드(U+2800~U+283F) 문자열로 바꾼다. */
+  MB.toUnicode = (cells) => (cells || []).map((c) => (c === MB.NL ? "\n" : String.fromCharCode(0x2800 + (c & 63)))).join("");
+
+  /**
+   * 32칸(기본) 점자 용지 기준 띄어쓰기(빈칸) 단위 워드랩.
+   * 예: 30칸 + 빈칸 + 5칸 단어 -> 5칸 단어 전체가 다음 줄로 내려간다.
+   * 반환: 시각 줄 배열 (각 줄은 [{ mask, idx }, ...] 형태; idx는 원본 cells 인덱스)
+   */
+  MB.wrapRows = (cells, limit = 32) => {
+    const out = [[]];
+    const items = (cells || []).map((mask, idx) => ({ mask, idx }));
+    let i = 0;
+    while (i < items.length) {
+      if (items[i].mask === MB.NL) {
+        out.push([]);
+        i++;
+        continue;
+      }
+      // 빈칸 연속 구간
+      if (items[i].mask === 0) {
+        while (i < items.length && items[i].mask === 0) {
+          const row = out.at(-1);
+          if (row.length < limit) row.push(items[i]);
+          else out.push([items[i]]);
+          i++;
+        }
+        continue;
+      }
+      // 단어(비공백, 비줄바꿈 연속 구간)
+      const start = i;
+      while (i < items.length && items[i].mask !== 0 && items[i].mask !== MB.NL) i++;
+      let word = items.slice(start, i);
+      let row = out.at(-1);
+      // 현재 줄에 이미 내용이 있고, 이 단어를 붙이면 limit을 넘으면 단어 통째로 다음 줄로 내린다
+      if (row.length > 0 && row.length + word.length > limit) {
+        // 줄 끝의 구분용 빈칸은 윗줄 끝에 남기거나 그대로 두고 새 줄 시작
+        out.push([]);
+        row = out.at(-1);
+      }
+      // 단어 자체가 limit보다 길면 limit 단위로 끊어 내린다
+      while (word.length > limit) {
+        row.push(...word.slice(0, limit));
+        word = word.slice(limit);
+        out.push([]);
+        row = out.at(-1);
+      }
+      row.push(...word);
+    }
+    return out;
+  };
+
+  /** 워드랩이 적용된 점자 칸 배열(줄바꿈 MB.NL 삽입, 각 줄 끝 공백 정리)을 돌려준다. */
+  MB.wrapCells = (cells, limit = 32) => {
+    if (!cells || !cells.length) return [];
+    const rows = MB.wrapRows(cells, limit);
+    const flat = [];
+    rows.forEach((row, rIdx) => {
+      if (rIdx > 0) flat.push(MB.NL);
+      // 자동 줄바꿈된 윗줄 끝의 구분 빈칸은 깔끔하게 제거(단, 마지막 줄의 입력 중 빈칸은 유지)
+      let end = row.length;
+      if (rIdx < rows.length - 1) {
+        while (end > 0 && row[end - 1].mask === 0) end--;
+      }
+      for (let k = 0; k < end; k++) flat.push(row[k].mask);
+    });
+    return flat;
+  };
+
+  /** 입력한 점자 칸의 줄·칸 수와 기준 칸수(기본 32칸) 초과 줄 수를 계산한다. */
+  MB.padStats = (cells, lineLimit = 32) => {
+    if (!cells || !cells.length) return { lines: 0, totalCells: 0, currentLineCells: 0, overLimitLines: 0 };
+    const rows = [[]];
+    let totalCells = 0;
+    for (const c of cells) {
+      if (c === MB.NL) rows.push([]);
+      else { rows.at(-1).push(c); totalCells++; }
+    }
+    const overLimitLines = rows.filter((r) => r.length > lineLimit).length;
+    return { lines: rows.length, totalCells, currentLineCells: rows.at(-1).length, overLimitLines };
+  };
 
   MB.dots = (mask) => [1, 2, 3, 4, 5, 6].filter((d) => (mask >> (d - 1)) & 1).join("");
 
