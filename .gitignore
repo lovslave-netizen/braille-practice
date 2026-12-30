@@ -1,0 +1,32 @@
+# 점자 연습 (braille-practice)
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+build/
+dist/
+*.log
+*.tmp
+Thumbs.db
+
+# 규정 PDF/HWP 원본 및 큰 파일은 저장소에 올리지 않는다
+*.pdf
+*.hwp
+*.hwpx
+*.exe
+*.msi
+*.7z
+*.zip
+*.apk
+
+# 비밀 정보
+.env
+.env.*
+*.pem
+*.key
+*.ppk
+*_rsa
+*_ed25519
+id_rsa*
+id_ed25519*
