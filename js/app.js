@@ -313,11 +313,12 @@
 
   const goHome = () => (user ? subjectView() : startView());
 
-  // ---- 시작 (ID 입력) ----
+  // ---- 시작 (ID + 4자리 PIN 입력) ----
   function startView() {
     setNav(null);
     if (syncEl) syncEl.textContent = "";
-    const input = el("input", { id: "uid", autocomplete: "off", maxlength: 20, placeholder: "예: 점자_1", value: localStorage.getItem("mathbraille:lastId") || "" });
+    const input = el("input", { id: "uid", autocomplete: "username", maxlength: 20, placeholder: "예: 점자_1", value: localStorage.getItem("mathbraille:lastId") || "" });
+    const pinInput = el("input", { id: "upin", type: "password", inputmode: "numeric", autocomplete: "current-password", maxlength: 4, placeholder: "숫자 4자리 (예: 1234)" });
     const msg = el("p", { class: "error", role: "alert" });
     const go = el("button", { class: "main", type: "submit" }, "시작");
     let pending = null, busy = false;
@@ -335,27 +336,35 @@
         e.preventDefault();
         if (busy) return;
         const id = input.value.trim();
-        if (!store.validId(id)) { msg.textContent = "한글, 영어, 숫자, _ - 만 20자까지 쓸 수 있습니다."; return; }
-        if (pending === id) { store.create(id); return enter(id); }
+        const pin = pinInput.value.trim();
+        if (!store.validId(id)) { msg.textContent = "ID는 한글, 영어, 숫자, _ - 만 20자까지 쓸 수 있습니다."; input.focus(); return; }
+        if (!store.validPin(pin)) { msg.textContent = "비밀번호(PIN)는 숫자 4자리로 입력해 주세요."; pinInput.focus(); return; }
+        if (pending && pending.id === id && pending.pin === pin) { store.create(id, pin); return enter(id); }
+
         if (store.getSyncUrl()) {
           busy = true; go.disabled = true; go.textContent = "기록 확인 중…";
-          const res = await store.pull(id);
+          const res = await store.pull(id, pin);
           busy = false; go.disabled = false; go.textContent = "시작";
+          if (res.badPin) { msg.textContent = "비밀번호(PIN)가 틀렸습니다. 다시 확인해 주세요."; pinInput.select(); return; }
           if (res.exists) return enter(id);
         } else if (store.exists(id)) {
+          if (!store.checkLocalPin(id, pin)) { msg.textContent = "비밀번호(PIN)가 틀렸습니다. 다시 확인해 주세요."; pinInput.select(); return; }
           return enter(id);
         }
-        pending = id;
-        msg.textContent = `"${id}"는 처음 쓰는 ID입니다. 새로 시작할까요?`;
+        pending = { id, pin };
+        msg.textContent = `"${id}"는 처음 쓰는 ID입니다. 입력한 4자리 PIN으로 새로 시작할까요?`;
         go.textContent = "새로 시작";
       },
     },
       el("h1", {}, "점자 연습"),
-      el("label", { for: "uid" }, "ID를 넣으면 하던 곳부터 이어집니다."),
-      input, msg, go,
+      el("label", { for: "uid" }, "ID"),
+      input,
+      el("label", { for: "upin" }, "비밀번호 (숫자 4자리 PIN)"),
+      pinInput,
+      msg, go,
       el("p", { class: "soft small" }, store.getSyncUrl()
-        ? "구글 시트와 연결되어 다른 PC에서도 같은 ID로 이어집니다."
-        : "지금은 이 브라우저에만 저장됩니다. 다른 PC에서도 이어 하려면 아래에서 구글 시트 웹앱 주소를 연결하세요."));
+        ? "ID와 4자리 PIN으로 기록이 보호되며, 다른 PC에서도 이어서 할 수 있습니다."
+        : "ID와 4자리 PIN으로 기록을 보호합니다. 다른 PC에서도 이어 하려면 아래에서 구글 시트 주소를 연결하세요."));
 
     // 구글 시트 주소 설정 (접기/펼치기)
     const urlInput = el("input", { type: "url", placeholder: "https://script.google.com/macros/s/.../exec", value: store.getSyncUrl() });
@@ -372,10 +381,11 @@
         button("연결 해제", () => { store.setSyncUrl(""); urlInput.value = ""; urlMsg.textContent = "연결을 해제했습니다."; })),
       urlMsg);
 
-    input.addEventListener("input", () => { pending = null; msg.textContent = ""; go.textContent = "시작"; });
+    const resetPending = () => { pending = null; msg.textContent = ""; go.textContent = "시작"; };
+    input.addEventListener("input", resetPending);
+    pinInput.addEventListener("input", resetPending);
     show(form, syncDetails);
-    input.focus();
-    input.select();
+    (input.value ? pinInput : input).focus();
   }
 
   const progress = (s, label) => el("div", { class: "progress" },

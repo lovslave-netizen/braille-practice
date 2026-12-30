@@ -7,17 +7,23 @@ function memory() {
   return { map: m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
 }
 
-test("ID 규칙", () => {
+test("ID와 4자리 PIN 규칙", () => {
   const s = new MB.Store(memory());
   for (const ok of ["점자연습_1", "jy-7", "A"]) assert.equal(s.validId(ok), true, ok);
   for (const no of ["", "a b", "x".repeat(21), "<b>", "a/b"]) assert.equal(s.validId(no), false, no);
+  for (const ok of ["0000", "1234", "9876"]) assert.equal(s.validPin(ok), true, ok);
+  for (const no of ["", "123", "12345", "abcd", "12a4"]) assert.equal(s.validPin(no), false, no);
+  assert.notEqual(MB.hashPin("jy", "1234"), MB.hashPin("jy", "5678"));
+  assert.notEqual(MB.hashPin("jy", "1234"), MB.hashPin("other", "1234"));
 });
 
-test("저장하고 다시 읽는다", () => {
+test("저장하고 다시 읽으며 틀린 PIN은 차단한다", () => {
   const mem = memory();
   const s = new MB.Store(mem);
   assert.equal(s.exists("jy"), false);
-  s.create("jy");
+  s.create("jy", "1234");
+  assert.equal(s.checkLocalPin("jy", "1234"), true);
+  assert.equal(s.checkLocalPin("jy", "9999"), false);
   s.record("jy", { problem: "p1", result: "wrong" });
   s.record("jy", { problem: "p1", result: "correct" });
   s.setLast("jy", "국어", { unit: "k01", problem: "k01-e01" });
@@ -58,12 +64,16 @@ test("망가진 저장값은 따로 남기고 빈 기록으로 시작한다", ()
 test("구글 시트 동기화: 전송 성공 시 대기열을 비우고, 실패 시 보존하며, 원격과 key 기준으로 합친다", async () => {
   const mem = memory();
   let fail = true, sent = [];
+  const wantPin = MB.hashPin("jy", "4321");
   const fakeFetch = async (url, opt) => {
     if (fail) throw new Error("offline");
     if (opt && opt.method === "POST") {
-      sent.push(JSON.parse(opt.body));
+      const body = JSON.parse(opt.body);
+      if (body.pin !== wantPin) return { json: async () => ({ ok: false, error: "bad pin" }) };
+      sent.push(body);
       return { json: async () => ({ ok: true }) };
     }
+    if (!url.includes("pin=" + wantPin)) return { json: async () => ({ ok: false, error: "bad pin" }) };
     return {
       json: async () => ({
         ok: true,
@@ -75,6 +85,7 @@ test("구글 시트 동기화: 전송 성공 시 대기열을 비우고, 실패 
     };
   };
   const s = new MB.Store(mem, { syncUrl: "https://script.google.com/macros/s/test/exec", fetchImpl: fakeFetch });
+  s.create("jy", "4321");
   s.record("jy", { problem: "k01-e01", result: "correct" });
   // 오프라인일 때 push 실패 -> pending 보존
   const r1 = await s.push("jy");
@@ -87,8 +98,12 @@ test("구글 시트 동기화: 전송 성공 시 대기열을 비우고, 실패 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].attempts.length, 1);
   assert.equal(s.load("jy").pending.length, 0);
-  // 원격 기록 pull -> 로컬+원격 합집합 병합
-  const r3 = await s.pull("jy");
+  // 틀린 PIN으로 pull 시도 -> badPin 차단
+  const bad = await s.pull("jy", "9999");
+  assert.equal(bad.ok, false);
+  assert.equal(bad.badPin, true);
+  // 맞는 PIN으로 pull -> 로컬+원격 합집합 병합
+  const r3 = await s.pull("jy", "4321");
   assert.equal(r3.ok, true);
   assert.equal(r3.exists, true);
   const merged = s.load("jy");
