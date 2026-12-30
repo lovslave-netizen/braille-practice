@@ -3,5 +3,5 @@
 // 어느 PC에서 열어도 같은 ID로 진행 상황이 자동으로 이어집니다.
 (function (root) {
   const MB = (root.MB = root.MB || {});
-  MB.SYNC_URL = "";
+  MB.SYNC_URL = "https://script.google.com/macros/s/AKfycby_XIZwUzwd9dNbX5zVed1KM7QlCNmoyceuBcP_Nkliq2Yvkx3LfeYzjfTApML-BH3qyQ/exec";
 })(globalThis);
